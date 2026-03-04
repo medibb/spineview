@@ -1,0 +1,199 @@
+/* Custom styles for Lumbo-Pelvic Dashboard */
+
+/* Smooth transitions */
+* {
+    transition-property: color, background-color, border-color;
+    transition-duration: 150ms;
+    transition-timing-function: ease-in-out;
+}
+
+/* Chart containers */
+.chart-container {
+    position: relative;
+    width: 100%;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #f1f1f1;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #888;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #555;
+}
+
+/* Drop zone hover effects */
+.drop-zone-active {
+    border-color: #3B82F6 !important;
+    background-color: #EFF6FF;
+}
+
+/* Tab Navigation Styles */
+.tab-button {
+    cursor: pointer;
+    border: none;
+    outline: none;
+}
+
+.tab-active {
+    background-color: #3B82F6;
+    color: white;
+    box-shadow: 0 4px 6px rgba(59, 130, 246, 0.3);
+}
+
+.tab-inactive {
+    background-color: #F3F4F6;
+    color: #6B7280;
+}
+
+.tab-inactive:hover {
+    background-color: #E5E7EB;
+    color: #374151;
+}
+
+.tab-content {
+    display: block;
+}
+
+.tab-content.hidden {
+    display: none;
+}
+
+/* Loading animation */
+@keyframes pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.5;
+    }
+}
+
+.animate-pulse {
+    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Tooltip styles */
+.tooltip {
+    position: relative;
+    display: inline-block;
+}
+
+.tooltip .tooltiptext {
+    visibility: hidden;
+    width: 200px;
+    background-color: #333;
+    color: #fff;
+    text-align: center;
+    border-radius: 6px;
+    padding: 8px;
+    position: absolute;
+    z-index: 1;
+    bottom: 125%;
+    left: 50%;
+    margin-left: -100px;
+    opacity: 0;
+    transition: opacity 0.3s;
+    font-size: 12px;
+}
+
+.tooltip:hover .tooltiptext {
+    visibility: visible;
+    opacity: 1;
+}
+
+/* Responsive font sizes */
+@media (max-width: 768px) {
+    h1 {
+        font-size: 1.5rem;
+    }
+    h2 {
+        font-size: 1.25rem;
+    }
+    h3 {
+        font-size: 1.1rem;
+    }
+}
+
+/* Print styles */
+@media print {
+    /* Hide non-essential elements */
+    .no-print {
+        display: none !important;
+    }
+
+    /* Fit everything on one page */
+    @page {
+        size: A4 landscape;
+        margin: 0.5cm;
+    }
+
+    body {
+        background: white;
+        margin: 0;
+        padding: 0;
+    }
+
+    /* Remove shadows and adjust borders */
+    .shadow-md {
+        box-shadow: none;
+        border: 1px solid #e5e7eb;
+    }
+
+    /* Scale down content to fit */
+    #analysisResults {
+        transform: scale(0.75);
+        transform-origin: top left;
+        width: 133.33%; /* Compensate for scale */
+    }
+
+    /* Reduce margins and paddings */
+    .p-6 {
+        padding: 0.5rem !important;
+    }
+
+    .mb-6 {
+        margin-bottom: 0.5rem !important;
+    }
+
+    .gap-6 {
+        gap: 0.5rem !important;
+    }
+
+    /* Reduce chart heights for compact layout */
+    #mainTimeSeriesChart {
+        height: 250px !important;
+    }
+
+    #angularVelocityChart,
+    #accelerationChart {
+        height: 180px !important;
+    }
+
+    #distributionChart,
+    #angleAnglePlot {
+        height: 180px !important;
+    }
+
+    /* Ensure no page breaks */
+    * {
+        page-break-inside: avoid;
+        break-inside: avoid;
+    }
+
+    /* Keep grid layouts compact */
+    .grid {
+        page-break-inside: avoid;
+    }
+}

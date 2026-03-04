@@ -1,0 +1,264 @@
+{% extends "dashboard/base.html" %}
+
+{% block content %}
+<!-- File Upload Section -->
+<div class="bg-white rounded-lg shadow-md p-6 mb-6 no-print">
+    <h2 class="text-xl font-bold text-gray-800 mb-4">파일 업로드</h2>
+    {% include "dashboard/components/upload.html" %}
+</div>
+
+<!-- Tab Navigation -->
+<div id="tabNavigation" class="mb-6 no-print">
+    <div class="bg-white rounded-lg shadow-md p-2">
+        <div class="flex space-x-2">
+            <button id="liveTab" onclick="switchTab('live')" class="tab-button tab-active flex-1 px-6 py-3 rounded-lg font-semibold transition-all">
+                <span id="liveIndicator" class="inline-block w-3 h-3 rounded-full bg-gray-400 mr-1 align-middle"></span>
+                실시간
+            </button>
+            <button id="inflectionTab" onclick="switchTab('inflection')" class="tab-button tab-inactive flex-1 px-6 py-3 rounded-lg font-semibold transition-all">
+                🔬 연구기반 분석
+            </button>
+            <button id="squatTab" onclick="switchTab('squat')" class="tab-button tab-inactive flex-1 px-6 py-3 rounded-lg font-semibold transition-all">
+                🏋️ 스쿼트 분석
+            </button>
+            <button id="sitToStandTab" onclick="switchTab('sitToStand')" class="tab-button tab-inactive flex-1 px-6 py-3 rounded-lg font-semibold transition-all">
+                🪑 앉았다 일어서기 분석
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Live Streaming Content (always accessible, no file upload needed) -->
+<div id="liveContent" class="tab-content">
+    <!-- Status Bar -->
+    <div class="bg-white rounded-lg shadow-md p-4 mb-6">
+        <!-- Row 1: Monitor status -->
+        <div class="flex justify-between items-center mb-3">
+            <div class="flex items-center space-x-6">
+                <div class="flex items-center space-x-2">
+                    <span id="liveStatusDot" class="inline-block w-3 h-3 rounded-full bg-gray-400"></span>
+                    <span id="liveStatusText" class="text-sm font-medium text-gray-600">대기 중</span>
+                </div>
+                <div class="text-sm text-gray-500">
+                    <span>수신 데이터: </span>
+                    <span id="liveDataCount" class="font-mono font-bold">0</span>
+                </div>
+            </div>
+            <div class="text-xs text-gray-400">센서 연결 시 자동 모니터링</div>
+        </div>
+        <!-- Row 2: Recording controls -->
+        <div class="flex justify-between items-center pt-3 border-t border-gray-200">
+            <div class="flex items-center space-x-6">
+                <div class="flex items-center space-x-2">
+                    <span id="liveRecDot" class="inline-block w-3 h-3 rounded-full bg-gray-300"></span>
+                    <span id="liveRecText" class="text-sm font-medium text-gray-400"></span>
+                </div>
+                <div id="liveRecInfo" class="hidden flex items-center space-x-4">
+                    <div class="text-sm text-gray-500">
+                        <span>기록 시간: </span>
+                        <span id="liveElapsed" class="font-mono font-bold text-red-600">0:00</span>
+                    </div>
+                    <div class="text-sm text-gray-500">
+                        <span>기록 샘플: </span>
+                        <span id="liveRecordCount" class="font-mono font-bold text-red-600">0</span>
+                    </div>
+                </div>
+            </div>
+            <div class="flex items-center space-x-3">
+                <button id="liveStartBtn" onclick="startRecording()" class="px-5 py-2 bg-red-600 text-white rounded-lg text-sm font-semibold hover:bg-red-700 transition">
+                    기록 시작
+                </button>
+                <button id="liveStopBtn" onclick="stopRecording()" class="px-5 py-2 bg-gray-700 text-white rounded-lg text-sm font-semibold hover:bg-gray-800 transition hidden">
+                    기록 종료 + 분석
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Charts -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">골반 Pitch (실시간)</h3>
+            <div id="livePelvisChart" class="w-full" style="height: 300px;"></div>
+        </div>
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">요추 Pitch (실시간)</h3>
+            <div id="liveSpineChart" class="w-full" style="height: 300px;"></div>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+        <h3 class="text-lg font-bold text-gray-800 mb-4">요추전만 LL (실시간) - 기준선 180</h3>
+        <div id="liveLLChart" class="w-full" style="height: 300px;"></div>
+    </div>
+</div>
+<!-- End Live Content -->
+
+<!-- Analysis Results Container (hidden initially) -->
+<div id="analysisResults" class="hidden">
+    <!-- Inflection Analysis Content (Tab 1: 연구기반 분석) -->
+    <div id="inflectionContent" class="tab-content">
+        <!-- 임상 지표 카드 -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+            <div class="bg-white rounded-lg shadow-md p-5 text-center">
+                <p class="text-xs text-gray-500 uppercase tracking-wide mb-1">PPA (후방골반각)</p>
+                <p class="text-3xl font-bold" id="inf-ppa-value">--</p>
+                <p class="text-xs text-gray-400 mt-1">Posterior Pelvic Angle</p>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-5 text-center">
+                <p class="text-xs text-gray-500 uppercase tracking-wide mb-1">LL 초기 (요추전만)</p>
+                <p class="text-3xl font-bold text-blue-500" id="inf-ll-initial">--</p>
+                <p class="text-xs text-gray-400 mt-1">Lumbar Lordosis at SPPT-I</p>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-5 text-center">
+                <p class="text-xs text-gray-500 uppercase tracking-wide mb-1">LL 종료 (요추전만)</p>
+                <p class="text-3xl font-bold text-blue-500" id="inf-ll-final">--</p>
+                <p class="text-xs text-gray-400 mt-1">Lumbar Lordosis at SPPT-E</p>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-5 text-center">
+                <p class="text-xs text-gray-500 uppercase tracking-wide mb-1">운동 구간</p>
+                <p class="text-3xl font-bold text-blue-500" id="inf-movement-range">--</p>
+                <p class="text-xs text-gray-400 mt-1">SPPT-I ~ SPPT-E</p>
+            </div>
+        </div>
+
+        <!-- 골반 차트 + 요추 차트 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h3 class="text-lg font-bold text-gray-800 mb-4">골반 Pitch (Pelvis FE) - 스무딩 + 변곡점</h3>
+                <div id="infPelvisChart" class="w-full" style="height: 300px;"></div>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h3 class="text-lg font-bold text-gray-800 mb-4">요추 Pitch (Lumbar FE) - 스무딩</h3>
+                <div id="infLumbarChart" class="w-full" style="height: 300px;"></div>
+            </div>
+        </div>
+
+        <!-- LL 시계열 차트 (전체 폭) -->
+        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">요추전만 (Lumbar Lordosis) 시계열 - 기준선 180°</h3>
+            <div id="infLLChart" class="w-full" style="height: 300px;"></div>
+        </div>
+    </div>
+    <!-- End Inflection Content -->
+
+    <!-- Squat Analysis Content -->
+    <div id="squatContent" class="tab-content hidden">
+    <!-- Main Time Series Chart -->
+    <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+        <div class="flex justify-between items-center mb-4">
+            <h2 class="text-xl font-bold text-gray-800">📈 시상면 분석</h2>
+            <button class="text-gray-600 hover:text-gray-800 transition no-print">⚙️ 설정</button>
+        </div>
+        <div id="mainTimeSeriesChart" class="w-full" style="height: 400px;"></div>
+    </div>
+
+    <!-- Angular Velocity and Acceleration Charts -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">📈 각속도 (Angular Velocity)</h3>
+            <div class="flex items-center space-x-4 mb-4 text-sm">
+                <div class="flex items-center space-x-2">
+                    <div class="w-3 h-3 rounded bg-red-500"></div>
+                    <span>Gyr_X</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <div class="w-3 h-3 rounded bg-green-500"></div>
+                    <span>Gyr_Y</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <div class="w-3 h-3 rounded bg-blue-500"></div>
+                    <span>Gyr_Z</span>
+                </div>
+            </div>
+            <div id="angularVelocityChart" class="w-full" style="height: 300px;"></div>
+        </div>
+
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">📈 가속도 (Acceleration)</h3>
+            <div class="flex items-center space-x-4 mb-4 text-sm">
+                <div class="flex items-center space-x-2">
+                    <div class="w-3 h-3 rounded bg-red-500"></div>
+                    <span>Acc_X</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <div class="w-3 h-3 rounded bg-green-500"></div>
+                    <span>Acc_Y</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <div class="w-3 h-3 rounded bg-blue-500"></div>
+                    <span>Acc_Z</span>
+                </div>
+            </div>
+            <div id="accelerationChart" class="w-full" style="height: 300px;"></div>
+        </div>
+    </div>
+
+    <!-- Statistics, Distribution, and Coordination Analysis -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Statistics Summary -->
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">📋 통계 요약</h3>
+            {% include "dashboard/components/statistics.html" %}
+        </div>
+
+        <!-- Distribution Analysis -->
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">📊 분포 분석</h3>
+            <div class="mb-4 no-print">
+                <select id="distributionSelector" class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                    <option value="relative">요추전만</option>
+                    <option value="spine">척추</option>
+                    <option value="pelvis">골반</option>
+                </select>
+            </div>
+            <div id="distributionChart" class="w-full" style="height: 300px;"></div>
+            <div id="normalityTest" class="mt-4 text-sm text-gray-600"></div>
+        </div>
+
+        <!-- Coordination Analysis -->
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">🔄 협응 분석</h3>
+            <div id="angleAnglePlot" class="w-full" style="height: 250px;"></div>
+            <div id="coordinationMetrics" class="mt-4 space-y-2 text-sm">
+                <div class="flex justify-between">
+                    <span class="text-gray-600">R²:</span>
+                    <span id="r-squared" class="font-bold">--</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-600">상관계수:</span>
+                    <span id="pearson-r" class="font-bold">--</span>
+                </div>
+                <div class="mt-4 pt-4 border-t border-gray-200">
+                    <p class="text-gray-600 mb-2">기여도:</p>
+                    <div class="flex justify-between items-center">
+                        <span class="text-sm">척추</span>
+                        <span id="spine-contribution" class="font-bold text-blue-600">--</span>
+                    </div>
+                    <div class="flex justify-between items-center mt-1">
+                        <span class="text-sm">골반</span>
+                        <span id="pelvis-contribution" class="font-bold text-green-600">--</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    </div>
+    <!-- End Squat Content -->
+
+    <!-- Sit-to-Stand Analysis Content -->
+    <div id="sitToStandContent" class="tab-content hidden">
+        {% include "dashboard/sit_to_stand.html" %}
+    </div>
+    <!-- End Sit-to-Stand Content -->
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    // Global variable to store analysis data
+    let analysisData = null;
+
+    // File upload handler will be defined in upload.js
+</script>
+{% endblock %}
