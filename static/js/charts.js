@@ -33,8 +33,12 @@ function updateCharts(data) {
     renderMainTimeSeries(data.time_series);
     renderAngularVelocity(data.angular_velocity, data.time_series.time);
     renderAcceleration(data.acceleration, data.time_series.time);
-    renderDistribution(data.statistics.distribution);
-    renderAngleAnglePlot(data.time_series, data.statistics.coordination);
+    if (data.statistics && data.statistics.distribution) {
+        renderDistribution(data.statistics.distribution);
+    }
+    if (data.statistics && data.statistics.coordination) {
+        renderAngleAnglePlot(data.time_series, data.statistics.coordination);
+    }
     console.log('All charts rendered successfully');
 }
 

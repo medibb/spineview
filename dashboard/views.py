@@ -27,6 +27,7 @@ _monitor_buffers = {
     'spine': deque(maxlen=6000),   # ~60s at 100Hz
     'pelvis': deque(maxlen=6000),
 }
+_monitor_total = {'spine': 0, 'pelvis': 0}  # cumulative count (never resets)
 _monitor_active = False  # True when collector is pushing data
 
 # Record buffer: only captures data between start/stop
@@ -42,6 +43,31 @@ try:
 except Exception:
     Session = None
     SensorSeries = None
+
+
+def _build_pelvis_lookup(pelvis_data):
+    """Build a centisecond-keyed lookup dict from pelvis data.
+    Returns dict mapping int(centiseconds) → pitch value.
+    """
+    lookup = {}
+    for p in pelvis_data:
+        cs = int(round(p['t'] * 100))
+        lookup[cs] = p['v']
+    return lookup
+
+
+def _match_pelvis(lookup, t):
+    """Find pelvis value matching time t, with ±10ms tolerance.
+    Returns pitch value or None.
+    """
+    cs = int(round(t * 100))
+    v = lookup.get(cs)
+    if v is not None:
+        return v
+    v = lookup.get(cs - 1)
+    if v is not None:
+        return v
+    return lookup.get(cs + 1)
 
 
 def dashboard_home(request):
@@ -430,6 +456,7 @@ def stream_push(request):
     if not samples:
         return JsonResponse({'status': 'error', 'message': 'No samples provided'}, status=400)
 
+    global _monitor_total
     mon_buf = _monitor_buffers[sensor]
 
     for s in samples:
@@ -449,6 +476,7 @@ def stream_push(request):
 
             # Always add to monitor buffer (real-time chart)
             mon_buf.append(point)
+            _monitor_total[sensor] += 1
 
             # If recording, also add to record buffer (for analysis)
             if _record_status == 'recording':
@@ -490,14 +518,14 @@ def stream_latest(request):
     spine_data = [p for p in _monitor_buffers['spine'] if p['t'] > since]
     pelvis_data = [p for p in _monitor_buffers['pelvis'] if p['t'] > since]
 
-    # Compute LL for new data points
+    # Compute LL for new data points (only build lookup from new pelvis data)
     ll_data = []
     if spine_data and pelvis_data:
-        pelvis_by_t = {round(p['t'], 2): p['v'] for p in _monitor_buffers['pelvis']}
+        pelvis_lookup = _build_pelvis_lookup(pelvis_data)
         for sp in spine_data:
-            t_key = round(sp['t'], 2)
-            if t_key in pelvis_by_t:
-                ll_val = 180 - sp['v'] + pelvis_by_t[t_key]
+            pv = _match_pelvis(pelvis_lookup, sp['t'])
+            if pv is not None:
+                ll_val = 180 - sp['v'] + pv
                 ll_data.append({'t': sp['t'], 'v': round(ll_val, 3)})
 
     # Recording elapsed time
@@ -513,8 +541,8 @@ def stream_latest(request):
         'pelvis': pelvis_data,
         'll': ll_data,
         'monitor_total': {
-            'spine': len(_monitor_buffers['spine']),
-            'pelvis': len(_monitor_buffers['pelvis']),
+            'spine': _monitor_total['spine'],
+            'pelvis': _monitor_total['pelvis'],
         },
         'record_total': {
             'spine': len(_record_buffers['spine']),
@@ -555,11 +583,11 @@ def stream_stop(request):
 
     # Compute LL series for recorded segment
     ll_rec = []
-    pelvis_by_t = {round(p['t'], 2): p['v'] for p in pelvis_rec}
+    pelvis_lookup = _build_pelvis_lookup(pelvis_rec)
     for sp in spine_rec:
-        t_key = round(sp['t'], 2)
-        if t_key in pelvis_by_t:
-            ll_val = 180 - sp['v'] + pelvis_by_t[t_key]
+        pv = _match_pelvis(pelvis_lookup, sp['t'])
+        if pv is not None:
+            ll_val = 180 - sp['v'] + pv
             ll_rec.append({'t': sp['t'], 'v': round(ll_val, 3)})
 
     elapsed = 0
@@ -569,16 +597,15 @@ def stream_stop(request):
     # Run inflection analysis on recorded data
     inflection_result = None
     if spine_rec and pelvis_rec:
-        pelvis_lookup = {round(p['t'], 2): p['v'] for p in pelvis_rec}
         aligned_t = []
         aligned_spine = []
         aligned_pelvis = []
         for sp in spine_rec:
-            tk = round(sp['t'], 2)
-            if tk in pelvis_lookup:
+            pv = _match_pelvis(pelvis_lookup, sp['t'])
+            if pv is not None:
                 aligned_t.append(sp['t'])
                 aligned_spine.append(sp['v'])
-                aligned_pelvis.append(pelvis_lookup[tk])
+                aligned_pelvis.append(pv)
 
         if len(aligned_t) > 10:
             try:
@@ -606,14 +633,13 @@ def stream_stop(request):
             writer = csv.writer(f)
             writer.writerow(['time_sec', 'spine_pitch', 'pelvis_pitch', 'lumbar_lordosis'])
 
-            pelvis_lookup_csv = {round(p['t'], 2): p['v'] for p in pelvis_rec}
+            pelvis_lookup_csv = _build_pelvis_lookup(pelvis_rec)
             for sp in spine_rec:
-                tk = round(sp['t'], 2)
-                pv = pelvis_lookup_csv.get(tk, '')
+                pv = _match_pelvis(pelvis_lookup_csv, sp['t'])
                 ll_v = ''
-                if pv != '':
+                if pv is not None:
                     ll_v = round(180 - sp['v'] + pv, 3)
-                writer.writerow([sp['t'], sp['v'], pv, ll_v])
+                writer.writerow([sp['t'], sp['v'], pv if pv is not None else '', ll_v])
 
         saved_files['csv'] = f'data/recordings/recording_{timestamp}.csv'
 

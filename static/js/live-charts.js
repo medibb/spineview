@@ -1,11 +1,11 @@
 /**
  * Live Streaming Charts - HTTP Polling
  *
- * Monitoring: always polls /api/stream/latest/ when live tab is active.
- *             Charts update continuously as long as sensor data flows in.
- * Recording:  "시작" marks the start of a recording segment.
- *             "종료 + 분석" stops recording and sends data to analysis tabs.
- *             Monitoring continues uninterrupted during/after recording.
+ * Key fix: Uses Plotly.react() with local data buffers instead of
+ * extendTraces + relayout, which caused zoom-in-can't-zoom-out issue.
+ *
+ * Charts use fixedrange: true to prevent user zoom/pan,
+ * ensuring the rolling window always works correctly.
  */
 
 let _pollInterval = null;
@@ -13,34 +13,59 @@ let _lastTimestamp = 0;
 let _liveChartsInitialized = false;
 let _isRecording = false;
 
-const ROLLING_WINDOW = 30;
+const ROLLING_WINDOW = 30; // seconds visible
 
-/**
- * Initialize the 3 live Plotly charts (empty)
- */
-function initLiveCharts() {
-    if (_liveChartsInitialized) return;
+// ─── Local Data Buffers ───────────────────────────────────────
+const _live = {
+    spine:  { t: [], v: [] },
+    pelvis: { t: [], v: [] },
+    ll:     { t: [], v: [] },
+};
 
-    const commonLayout = {
+function _trimBuffer(buf, minT) {
+    let i = 0;
+    while (i < buf.t.length && buf.t[i] < minT) i++;
+    if (i > 0) {
+        buf.t = buf.t.slice(i);
+        buf.v = buf.v.slice(i);
+    }
+}
+
+// ─── Chart Init ───────────────────────────────────────────────
+
+function _makeLayout(yTitle) {
+    return {
         margin: { t: 10, r: 30, b: 40, l: 50 },
-        xaxis: { title: 'Time (s)', range: [0, ROLLING_WINDOW] },
-        yaxis: { title: 'Angle (deg)' },
+        xaxis: {
+            title: 'Time (s)',
+            range: [0, ROLLING_WINDOW],
+            fixedrange: true,
+        },
+        yaxis: {
+            title: yTitle,
+            fixedrange: true,
+            autorange: true,
+        },
         showlegend: false,
     };
+}
 
-    const config = { responsive: true, displayModeBar: false };
+const _cfg = { responsive: true, displayModeBar: false, scrollZoom: false };
+
+function initLiveCharts() {
+    if (_liveChartsInitialized) return;
 
     Plotly.newPlot('livePelvisChart', [{
         x: [], y: [], mode: 'lines',
         line: { color: '#10B981', width: 2 },
         name: 'Pelvis Pitch',
-    }], { ...commonLayout, yaxis: { title: 'Pelvis Pitch (deg)' } }, config);
+    }], _makeLayout('Pelvis Pitch (deg)'), _cfg);
 
     Plotly.newPlot('liveSpineChart', [{
         x: [], y: [], mode: 'lines',
         line: { color: '#3B82F6', width: 2 },
         name: 'Spine Pitch',
-    }], { ...commonLayout, yaxis: { title: 'Spine Pitch (deg)' } }, config);
+    }], _makeLayout('Spine Pitch (deg)'), _cfg);
 
     Plotly.newPlot('liveLLChart', [
         {
@@ -55,30 +80,23 @@ function initLiveCharts() {
             showlegend: true,
         },
     ], {
-        ...commonLayout,
-        yaxis: { title: 'LL (deg)' },
+        ..._makeLayout('LL (deg)'),
         showlegend: true,
         legend: { x: 0.01, y: 0.99, bgcolor: 'rgba(255,255,255,0.7)' },
-    }, config);
+    }, _cfg);
 
     _liveChartsInitialized = true;
 }
 
-/**
- * Start monitoring (polling). Called automatically when live tab is shown.
- */
+// ─── Monitoring Lifecycle ─────────────────────────────────────
+
 function startMonitoring() {
     if (_pollInterval) return;
-
     initLiveCharts();
-
-    _pollInterval = setInterval(pollLiveData, 1000);
+    _pollInterval = setInterval(pollLiveData, 250);
     pollLiveData();
 }
 
-/**
- * Stop monitoring (polling). Called when leaving live tab.
- */
 function stopMonitoring() {
     if (_pollInterval) {
         clearInterval(_pollInterval);
@@ -86,9 +104,8 @@ function stopMonitoring() {
     }
 }
 
-/**
- * Start recording a segment for analysis.
- */
+// ─── Recording ────────────────────────────────────────────────
+
 async function startRecording() {
     try {
         const response = await fetch('/api/stream/start/', { method: 'POST' });
@@ -96,7 +113,6 @@ async function startRecording() {
 
         if (data.status === 'recording') {
             _isRecording = true;
-
             document.getElementById('liveStartBtn').classList.add('hidden');
             document.getElementById('liveStopBtn').classList.remove('hidden');
             setRecordingStatus(true);
@@ -107,10 +123,6 @@ async function startRecording() {
     }
 }
 
-/**
- * Stop recording and send data to analysis tabs.
- * Monitoring continues running.
- */
 async function stopRecording() {
     setLiveStatus('stopping');
 
@@ -134,17 +146,21 @@ async function stopRecording() {
                 }
 
                 // 2) Build time_series for squat/sit-to-stand tabs
+                //    Use centisecond keys with ±1 tolerance for timestamp matching
                 const pelvisMap = {};
-                data.pelvis.forEach(p => { pelvisMap[p.t.toFixed(2)] = p.v; });
+                data.pelvis.forEach(p => { pelvisMap[Math.round(p.t * 100)] = p.v; });
 
                 const time = [], spineFe = [], pelvisFe = [], relativeFe = [];
                 data.spine.forEach(sp => {
-                    const key = sp.t.toFixed(2);
-                    if (pelvisMap[key] !== undefined) {
+                    const cs = Math.round(sp.t * 100);
+                    let pv = pelvisMap[cs];
+                    if (pv === undefined) pv = pelvisMap[cs - 1];
+                    if (pv === undefined) pv = pelvisMap[cs + 1];
+                    if (pv !== undefined) {
                         time.push(sp.t);
                         spineFe.push(sp.v);
-                        pelvisFe.push(pelvisMap[key]);
-                        relativeFe.push(sp.v - pelvisMap[key]);
+                        pelvisFe.push(pv);
+                        relativeFe.push(sp.v - pv);
                     }
                 });
 
@@ -209,13 +225,18 @@ async function stopRecording() {
     }
 }
 
-/**
- * Poll the server for new monitor data
- */
+// ─── Polling (core change: Plotly.react instead of extendTraces) ──
+
 async function pollLiveData() {
     try {
         const response = await fetch(`/api/stream/latest/?since=${_lastTimestamp}`);
         const data = await response.json();
+
+        // Debug: log data flow every 10 seconds
+        if (!window._lastPollLog || Date.now() - window._lastPollLog > 10000) {
+            console.log(`[POLL] since=${_lastTimestamp.toFixed(2)} → spine:${data.spine.length} pelvis:${data.pelvis.length} ll:${data.ll.length} | server total S:${data.monitor_total.spine} P:${data.monitor_total.pelvis}`);
+            window._lastPollLog = Date.now();
+        }
 
         // Update connection status
         if (data.monitor_active && (data.spine.length > 0 || data.pelvis.length > 0)) {
@@ -226,9 +247,12 @@ async function pollLiveData() {
             setLiveStatus('idle');
         }
 
-        // Update monitor data count
+        // Update monitor data count (show poll info too)
+        const pollInfo = data.spine.length + data.pelvis.length > 0
+            ? ` | poll: +${data.spine.length}S +${data.pelvis.length}P`
+            : '';
         document.getElementById('liveDataCount').textContent =
-            `S:${data.monitor_total.spine} / P:${data.monitor_total.pelvis}`;
+            `S:${data.monitor_total.spine} / P:${data.monitor_total.pelvis}${pollInfo}`;
 
         // Update recording info
         if (data.recording) {
@@ -240,46 +264,68 @@ async function pollLiveData() {
                 `${data.record_total.spine + data.record_total.pelvis}`;
         }
 
-        // Extend charts with new data
-        if (data.spine.length > 0) {
-            const newT = data.spine.map(p => p.t);
-            const newV = data.spine.map(p => p.v);
-            Plotly.extendTraces('liveSpineChart', { x: [newT], y: [newV] }, [0]);
-            _lastTimestamp = Math.max(_lastTimestamp, newT[newT.length - 1]);
-        }
+        // Append new data to local buffers
+        for (const p of data.spine)  { _live.spine.t.push(p.t);  _live.spine.v.push(p.v); }
+        for (const p of data.pelvis) { _live.pelvis.t.push(p.t); _live.pelvis.v.push(p.v); }
+        for (const p of data.ll)     { _live.ll.t.push(p.t);     _live.ll.v.push(p.v); }
 
-        if (data.pelvis.length > 0) {
-            const newT = data.pelvis.map(p => p.t);
-            const newV = data.pelvis.map(p => p.v);
-            Plotly.extendTraces('livePelvisChart', { x: [newT], y: [newV] }, [0]);
-            _lastTimestamp = Math.max(_lastTimestamp, newT[newT.length - 1]);
-        }
+        if (data.spine.length > 0)
+            _lastTimestamp = Math.max(_lastTimestamp, data.spine[data.spine.length - 1].t);
+        if (data.pelvis.length > 0)
+            _lastTimestamp = Math.max(_lastTimestamp, data.pelvis[data.pelvis.length - 1].t);
 
-        if (data.ll.length > 0) {
-            const newT = data.ll.map(p => p.t);
-            const newV = data.ll.map(p => p.v);
-            Plotly.extendTraces('liveLLChart', { x: [newT], y: [newV] }, [0]);
-        }
+        // Trim old data outside rolling window (keep 2s buffer)
+        const cutoff = _lastTimestamp - ROLLING_WINDOW - 2;
+        _trimBuffer(_live.spine, cutoff);
+        _trimBuffer(_live.pelvis, cutoff);
+        _trimBuffer(_live.ll, cutoff);
 
-        // Rolling window
-        if (_lastTimestamp > ROLLING_WINDOW) {
-            const xMin = _lastTimestamp - ROLLING_WINDOW;
-            const xMax = _lastTimestamp + 1;
-            const rangeUpdate = { 'xaxis.range': [xMin, xMax] };
-            Plotly.relayout('liveSpineChart', rangeUpdate);
-            Plotly.relayout('livePelvisChart', rangeUpdate);
-            Plotly.relayout('liveLLChart', rangeUpdate);
-            Plotly.restyle('liveLLChart', { x: [[xMin, xMax]], y: [[180, 180]] }, [1]);
-        }
+        // X-axis range: fixed rolling window
+        const xMin = _lastTimestamp > ROLLING_WINDOW ? _lastTimestamp - ROLLING_WINDOW : 0;
+        const xMax = _lastTimestamp > ROLLING_WINDOW ? _lastTimestamp + 1 : ROLLING_WINDOW;
+
+        // Redraw all charts with Plotly.react (no zoom issues)
+        Plotly.react('liveSpineChart', [{
+            x: _live.spine.t, y: _live.spine.v, mode: 'lines',
+            line: { color: '#3B82F6', width: 2 },
+        }], {
+            ..._makeLayout('Spine Pitch (deg)'),
+            xaxis: { title: 'Time (s)', range: [xMin, xMax], fixedrange: true },
+        }, _cfg);
+
+        Plotly.react('livePelvisChart', [{
+            x: _live.pelvis.t, y: _live.pelvis.v, mode: 'lines',
+            line: { color: '#10B981', width: 2 },
+        }], {
+            ..._makeLayout('Pelvis Pitch (deg)'),
+            xaxis: { title: 'Time (s)', range: [xMin, xMax], fixedrange: true },
+        }, _cfg);
+
+        Plotly.react('liveLLChart', [
+            {
+                x: _live.ll.t, y: _live.ll.v, mode: 'lines',
+                line: { color: '#F59E0B', width: 2 },
+                name: 'LL',
+            },
+            {
+                x: [xMin, xMax], y: [180, 180], mode: 'lines',
+                line: { color: '#EF4444', width: 1, dash: 'dash' },
+                name: '180°',
+            },
+        ], {
+            ..._makeLayout('LL (deg)'),
+            xaxis: { title: 'Time (s)', range: [xMin, xMax], fixedrange: true },
+            showlegend: true,
+            legend: { x: 0.01, y: 0.99, bgcolor: 'rgba(255,255,255,0.7)' },
+        }, _cfg);
 
     } catch (err) {
         console.error('Polling error:', err);
     }
 }
 
-/**
- * Update the live connection status indicator
- */
+// ─── Status UI ────────────────────────────────────────────────
+
 function setLiveStatus(status) {
     const dot = document.getElementById('liveStatusDot');
     const text = document.getElementById('liveStatusText');
@@ -313,9 +359,6 @@ function setLiveStatus(status) {
     }
 }
 
-/**
- * Update recording indicator
- */
 function setRecordingStatus(recording) {
     const recDot = document.getElementById('liveRecDot');
     const recText = document.getElementById('liveRecText');
